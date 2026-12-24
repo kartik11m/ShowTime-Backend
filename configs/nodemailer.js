@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer';
-import React from 'react';
+
 
 // Changed the file name from nodeMailer to nodemailer
 
