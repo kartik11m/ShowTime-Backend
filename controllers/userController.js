@@ -1,18 +1,39 @@
+import { randomUUID } from 'node:crypto';
 import { clerkClient } from "@clerk/express";
 import Booking from "../models/Booking.js";
 import Movie from "../models/Movie.js";
+
+export const getHistory = async (req,res) => {
+    const user = req.auth().userId;
+    if (!user) return res.status(401).json({success:false});
+    const bookings = await Booking.find({user,isPaid:true}).select('show').populate({
+        path:'show',select:'movie',populate:{path:'movie',select:'genres'}
+    }).lean();
+    res.set('Cache-Control','no-store').json({success:true,
+        movies:bookings.map(b=>b.show?.movie).filter(Boolean)});
+}
 
 // API Controller Function to Get User Bookings details
 export const getUserBookings = async (req,res)=>{
     try{
         const user = req.auth().userId;
 
-        const bookings = await Booking.find({user}).populate({
+        if (!user) return res.status(401).json({success:false});
+        const bookings = await Booking.find({user}).select('+ticketToken').populate({
             path: "show",
             populate: {path: "movie"}
         }).sort({createdAt : -1});
 
-        res.json({success: true , bookings})
+        // Backfill existing paid bookings once, including concurrent requests.
+        for (const booking of bookings) {
+            if (!booking.isPaid || booking.ticketToken || !booking.show) continue;
+            const filter = {_id:booking._id, user, isPaid:true};
+            const issued = await Booking.findOneAndUpdate({...filter, ticketToken:null},
+                {$set:{ticketToken:randomUUID()}}, {new:true}).select('+ticketToken')
+                || await Booking.findOne(filter).select('+ticketToken');
+            booking.ticketToken = issued?.ticketToken;
+        }
+        res.set('Cache-Control','no-store').json({success: true , bookings})
     }catch(error){
         console.error(error);
         res.json({success: false, message: error.message});
@@ -50,7 +71,7 @@ export const updateFavorite = async (req,res) =>{
 export const getFavorites = async (req,res)=>{
     try{
         const user = await clerkClient.users.getUser(req.auth().userId);
-        const favorites = user.privateMetadata.favorites;
+        const favorites = user.privateMetadata.favorites || [];
 
         // Getting movies from database
         const movies = await Movie.find({_id: {$in: favorites}});
