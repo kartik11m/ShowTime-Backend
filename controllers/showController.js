@@ -96,10 +96,19 @@ export const getShows = async(req,res) =>{
     try{
         const shows = await Show.find({showDateTime: {$gte: new Date()}}).populate('movie').sort({showDateTime: 1});
         
-        // Filter unique shows
-        const uniqueShows = new Set(shows.map(show => show.movie));
-
-        res.json({success: true, shows: Array.from(uniqueShows)})
+        const movies = new Map();
+        const screenings = [];
+        for (const show of shows) {
+            if (!show.movie) continue;
+            const movieId = String(show.movie._id);
+            movies.set(movieId, show.movie);
+            screenings.push({
+                movieId, showId: show._id, time: show.showDateTime,
+                price: show.showPrice,
+                remaining: Math.max(0, 90 - Object.keys(show.occupiedSeats || {}).length)
+            });
+        }
+        res.set('Cache-Control','no-store').json({success:true, shows:[...movies.values()], screenings})
     }catch(error){
         res.json({success: false, message: error.message});
     }
