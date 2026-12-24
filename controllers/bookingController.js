@@ -1,57 +1,43 @@
+import Night from '../models/Night.js'
 import { inngest } from "../inngest/index.js";
 import Booking from "../models/Booking.js";
 import Show from "../models/Show.js"
 import stripe from "stripe"
 
-// Function to check availability of selected seats for a movie
-export const checkSeatsAvailability = async (showId, selectedSeats) =>{
-    try{
-        const showData = await Show.findById(showId);
-
-        if(!showData) return false;
-
-        const occupiedSeats = showData.occupiedSeats || {};
-
-        const isAnySeatTaken = selectedSeats.some(seat => occupiedSeats[seat]);
-
-        return !isAnySeatTaken;
-    }catch(error){
-        console.error(error.message);
-        return false;
-    }
-}
-
+// Claim every seat in a single conditional write, shared by solo and room checkouts.
 export const createBooking = async (req,res) =>{
+    let booking, claimed, room, session
     try{
-        const {userId} = req.auth();
-        const {showId, selectedSeats} = req.body;
-        const {origin} = req.headers;
-
-        // Check if the seat is available for the selected show
-        const isAvailable = await checkSeatsAvailability(showId, selectedSeats);
-
-        if(!isAvailable){
-            return res.json({success: false, message: "Selected Seats are not available."})
+        const {userId} = req.auth()
+        if (!userId) return res.status(401).json({success:false})
+        const {origin} = req.headers
+        const {showId,selectedSeats,roomId,revision}=req.body
+        if(typeof showId!=='string' || !/^[a-f0-9]{24}$/.test(showId) ||
+           !Array.isArray(selectedSeats) || !selectedSeats.length || selectedSeats.length>5 ||
+           new Set(selectedSeats).size!==selectedSeats.length ||
+           !selectedSeats.every(seat=>typeof seat==='string' && /^[A-J][1-9]$/.test(seat))){
+            return res.status(400).json({success:false,message:'Invalid seat selection'})
         }
-
-        // Get the show details
-        const showData = await Show.findById(showId).populate('movie');
-
-        // Create a new booking
-        const booking = await Booking.create({
-            user: userId,
-            show: showId,
-            amount: showData.showPrice * selectedSeats.length,
-            bookedSeats: selectedSeats
-        })
-
-        selectedSeats.map((seat)=>{
-            showData.occupiedSeats[seat] = userId;
-        })
-
-        showData.markModified('occupiedSeats');
-
-        await showData.save();
+        booking=new Booking({show:showId,user:userId,bookedSeats:selectedSeats})
+        if(roomId!==undefined){
+            if(typeof roomId!=='string' || !/^[a-f0-9]{24}$/.test(roomId)) return res.sendStatus(400)
+            room=await Night.findOne({_id:roomId,host:userId,screening:showId,booking:null})
+            if(!room || room.__v!==revision || selectedSeats.length!==room.members.length ||
+               !room.members.every(m=>selectedSeats.includes(m.seat))){
+                return res.status(409).json({success:false,message:'Check the latest group selection before paying.'})
+            }
+            room.booking=booking._id
+            await room.save()
+        }
+        const empty=Object.fromEntries(selectedSeats.map(s=>['occupiedSeats.'+s,{$exists:false}]))
+        const owners=Object.fromEntries(selectedSeats.map(s=>['occupiedSeats.'+s,userId]))
+        claimed=await Show.findOneAndUpdate({_id:showId,showDateTime:{$gt:new Date()},...empty},
+            {$set:owners},{new:true})
+        if(!claimed) throw new Error('Seats unavailable')
+        await claimed.populate('movie')
+        const showData=claimed
+        booking.amount=claimed.showPrice*selectedSeats.length
+        await booking.save()
 
         //  Stripe Gateway Initialize
         const stripeInstance = new stripe(process.env.STRIPE_SECRET_KEY);
@@ -63,37 +49,51 @@ export const createBooking = async (req,res) =>{
                 product_data:{
                     name: showData.movie.title,
                 },
-                unit_amount: Math.floor(booking.amount)* 100
+                unit_amount: Math.round(booking.amount * 100)
             },
             quantity: 1
         }]
 
-        const session = await stripeInstance.checkout.sessions.create({
-            success_url: `${origin}/loading/my-bookings`,
-            cancel_url: `${origin}/my-bookings`,
+        session = await stripeInstance.checkout.sessions.create({
+            success_url: `${origin}/my-bookings?booking=${booking._id}`,
+            cancel_url: room ? `${origin}/night/${room.id}` : `${origin}/my-bookings`,
             line_items: line_items,
             mode: 'payment',
             metadata:{
                 bookingId: booking._id.toString()
             },
-            expires_at: Math.floor(Date.now() / 1000) + 30*60, // Expires in 30 minutes
+            expires_at: Math.floor(Date.now() / 1000) + 31*60, // Include a minute for request latency
         })
 
+        booking.checkoutSession = session.id;
         booking.paymentLink = session.url;
         await booking.save();
 
-        // Run Inngest schedular function to check payment status after 10 minutes
+        // Release seats only after Checkout has expired.
         await inngest.send({
             name: "app/checkpayment",
             data:{
-                bookingId: booking._id.toString(),
+                bookingId: booking._id.toString(), expiresAt: session.expires_at,
             }
         })
 
         res.json({success: true,  url: session.url});
     }catch(error){
-        console.error(error.message);
-        res.json({success: false, message:error.message});
+        // Never free a group while its Stripe link can still be used.
+        if(!session && booking){
+            if(claimed){
+                const owners=Object.fromEntries(booking.bookedSeats.map(s=>['occupiedSeats.'+s,booking.user]))
+                await Show.updateOne({_id:claimed._id,...owners},{$unset:owners})
+                await Booking.deleteOne({_id:booking._id,isPaid:false})
+            }
+            if(room) await Night.updateOne({booking:booking._id},{$unset:{booking:1},$inc:{__v:1}})
+        }
+        console.error(error.message)
+        if(session && booking?.paymentLink && !booking.isModified('paymentLink')){
+            return res.json({success:true,url:session.url})
+        }
+        res.json({success:false,message:session ? 'Check My Tickets before retrying.' :
+          'Unable to reserve these seats. Check availability and try again.'})
     }
 }
 
