@@ -6,6 +6,9 @@ const bookingSchema = new mongoose.Schema({
     amount: {type: Number, required: true},
     bookedSeats: {type: Array, required: true},
     isPaid: {type: Boolean, default:false},
+    ticketToken: {type:String, index:true, select:false},
+    checkedInAt: Date,
+    checkoutSession: {type:String, select:false},
     paymentLink: {type: String},
 },{timestamps:true});
 
