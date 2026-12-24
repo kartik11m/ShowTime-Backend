@@ -1,0 +1,250 @@
+import express from 'express'
+import {EventEmitter} from 'node:events'
+import {randomUUID} from 'node:crypto'
+import Night from '../models/Night.js'
+import Show from '../models/Show.js'
+import {trailerKey} from '../controllers/trailer.js'
+import Booking from '../models/Booking.js'
+
+const router=express.Router()
+const updates=new EventEmitter()
+const changed=night=>updates.emit(night.id)
+const reactions=['👍','❤️','😂','🍿','🔥','😮']
+
+// Notify local listeners immediately. A bounded wait also catches writes on other instances.
+async function readLive(room,user,after,res){
+  if(!id(room)) return null
+  const read=()=>Night.findOne({_id:room,'members.user':user}).select('chatVersion __v +chat party')
+  if(!after) return read()
+  let timer,wake
+  const ready=new Promise(resolve=>{wake=resolve})
+  updates.once(room,wake)
+  res.once('close',wake)
+  try{
+    const night=await read()
+    if(!night || after!==night.__v+'.'+night.chatVersion) return night
+    timer=setTimeout(wake,8000)
+    await ready
+    // Recheck membership after a wait, including when a member was removed.
+    return res.destroyed ? null : read()
+  } finally {
+    clearTimeout(timer)
+    updates.off(room,wake)
+    res.off('close',wake)
+  }
+}
+const id=value=>typeof value==='string' && /^[a-f0-9]{24}$/.test(value)
+const text=(value,length)=>typeof value==='string' && value.trim() && value.trim().length<=length
+const reject=(res,message,status=409)=>res.status(status).json({success:false,message})
+const protect=(handler)=>async(req,res)=>{
+  try {
+    res.set('Cache-Control','no-store')
+    const user=req.auth().userId
+    if(!user) return reject(res,'Sign in to use Movie Night.',401)
+    await handler(req,res,user)
+  } catch(error){
+    if(error.name==='VersionError') return reject(res,'Someone just updated the room. Please try again.')
+    console.error(error.message)
+    reject(res,'Unable to update the room. Please try again.',500)
+  }
+}
+
+async function snapshot(night,user){
+  const host=night.host===user
+  const show=night.screening && await Show.findById(night.screening).populate('movie','title poster_path runtime')
+  const booking=night.booking && await Booking.findById(night.booking).select('isPaid paymentLink')
+  return {
+    id:night.id,title:night.title,host,revision:night.__v,
+    serverTime:Date.now(),voteEnds:night.voteEnds,
+    invite:host && !night.screening ? night.invite : undefined,
+    members:night.members.map(m=>({
+      key:m.key,name:m.name,me:m.user===user,host:m.user===night.host,
+      movie:m.movie,show:m.show,seat:m.seat
+    })),
+    locked:!!night.screening,
+    screening:show && {id:show.id,time:show.showDateTime,price:show.showPrice,
+      movie:show.movie,occupied:Object.keys(show.occupiedSeats || {})},
+    payment:night.booking ? booking?.isPaid ? 'paid' : 'pending' : null,
+    resume:host && !booking?.isPaid ? booking?.paymentLink : undefined,
+    bookingId:host ? night.booking : undefined
+  }
+}
+
+router.get('/',protect(async(req,res,user)=>{
+  const rooms=await Night.find({'members.user':user}).sort({updatedAt:-1})
+  res.json({rooms:rooms.map(n=>({id:n.id,title:n.title,count:n.members.length,locked:!!n.screening,host:n.host===user}))})
+}))
+
+router.post('/',protect(async(req,res,user)=>{
+  const {title,name}=req.body || {}
+  if(!text(title,64) || !text(name,32)) return reject(res,'Enter a room name and your display name.',400)
+  const night=await Night.create({title,host:user,members:[{user,name}]})
+  res.json({id:night.id})
+}))
+
+router.post('/join',protect(async(req,res,user)=>{
+  const {invite,name}=req.body || {}
+  if(!text(name,32) || typeof invite!=='string' || !/^[a-f0-9-]{36}$/.test(invite))
+    return reject(res,'Enter your name and a valid invitation.',400)
+  const night=await Night.findOne({invite})
+  if(!night) return reject(res,'This invitation is no longer valid.',404)
+  if(!night.members.some(m=>m.user===user)){
+    if(night.screening || (night.voteEnds && night.voteEnds<=new Date()) || night.members.length>=5) return reject(res,'This room is full or voting has closed.')
+    night.members.push({user,name})
+    await night.save()
+    changed(night)
+  }
+  res.json({id:night.id})
+}))
+
+const findRoom=(room,user)=>id(room) ? Night.findOne({_id:room,'members.user':user}) : null
+
+router.get('/:room/live',protect(async(req,res,user)=>{
+  const night=await readLive(req.params.room,user,req.query.after,res)
+  if(res.destroyed) return
+  if(!night) return reject(res,'Room unavailable.',404)
+  res.json({revision:night.__v,cursor:night.__v+'.'+night.chatVersion,messages:night.chat,
+    serverTime:Date.now(),party:night.party})
+}))
+
+router.post('/:room/party',protect(async(req,res,user)=>{
+  const night=await findRoom(req.params.room,user)
+  if(!night) return reject(res,'Room unavailable.',404)
+  const member=night.members.find(m=>m.user===user)
+  const {emoji,movieId,playing,position,previous}=req.body || {}
+  const filter={_id:night._id,'members.key':member.key}
+  const update={$inc:{chatVersion:1}}
+  if(emoji!==undefined){
+    if(!reactions.includes(emoji)) return reject(res,'Unsupported reaction.',400)
+    if(emoji==='🍿') update.$inc['party.pops']=1
+    const event={name:member.name,emoji,at:Date.now()}
+    update.$push={'party.events':{$each:[event],$slice:-16}}
+  } else {
+    if(night.host!==user) return reject(res,'Only the host controls playback.',403)
+    if(typeof movieId!=='string'||!/^\d{1,10}$/.test(movieId)||typeof playing!=='boolean'||
+      !Number.isFinite(position)||position<0||position>900||
+      !(previous===null||Number.isSafeInteger(previous))) return reject(res,'Invalid trailer controls.',400)
+    const current=night.party.playback
+    if((current?.at ?? null)!==previous) return reject(res,'Playback changed. Try again.',409)
+    // Pin one provider video across pauses, reconnects and catalog changes.
+    let title=current?.title, videoKey=current?.videoKey
+    if(movieId!==current?.movieId || !videoKey){
+      const show=await Show.findOne({movie:movieId,showDateTime:{$gte:new Date()}})
+        .populate('movie','title original_language')
+      if(!show?.movie) return reject(res,'This film is no longer showing.',404)
+      title=show.movie.title
+      try {videoKey=await trailerKey(movieId,show.movie.original_language)}
+      catch {return reject(res,'Trailer service unavailable. Please retry.',503)}
+      if(!videoKey) return reject(res,'No trailer available for '+title+'. Choose another film.',404)
+    }
+    filter.host=user
+    filter['party.playback.at']=previous
+    update.$set={'party.playback':{movieId,title,videoKey,playing,position,at:Math.max(Date.now(),previous+1)}}
+  }
+  const result=await Night.updateOne(filter,update)
+  if(!result.matchedCount) return reject(res,'Room changed. Please try again.',409)
+  changed(night)
+  res.json({success:true})
+}))
+
+router.post('/:room/chat',protect(async(req,res,user)=>{
+  const night=await findRoom(req.params.room,user)
+  if(!night) return reject(res,'Room unavailable.',404)
+  const member=night.members.find(m=>m.user===user)
+  const {body,messageId,emoji}=req.body || {}
+  const filter={_id:night._id,'members.key':member.key}
+  const update={$inc:{chatVersion:1}}
+  const options={}
+  if(messageId!==undefined){
+    if(!id(messageId) || (emoji!==null && !reactions.includes(emoji)))
+      return reject(res,'Choose a supported reaction.',400)
+    filter['chat._id']=messageId
+    options.arrayFilters=[{'message._id':messageId}]
+    const path='chat.$[message].reactions.'+member.key
+    if(emoji===null) update.$unset={[path]:1}
+    else update.$set={[path]:emoji}
+  } else {
+    if(!text(body,500)) return reject(res,'Write a message of up to 500 characters.',400)
+    const item={author:member.key,name:member.name,sent:new Date(),body:body.trim()}
+    update.$push={chat:{$each:[item],$slice:-80}}
+  }
+  // Atomic bounded append or per-member reaction. Only a current member can write.
+  const result=await Night.updateOne(filter,update,options)
+  if(!result.matchedCount) return reject(res,'Message or room no longer available.')
+  changed(night)
+  res.json({success:true})
+}))
+
+router.get('/:room',protect(async(req,res,user)=>{
+  const night=await findRoom(req.params.room,user)
+  if(!night) return reject(res,'Room unavailable. Ask the host for an invitation.',404)
+  res.json(await snapshot(night,user))
+}))
+
+router.post('/:room',protect(async(req,res,user)=>{
+  const night=await findRoom(req.params.room,user)
+  if(!night) return reject(res,'Room unavailable.',404)
+  const {action,value}=req.body || {}
+  const me=night.members.find(m=>m.user===user)
+  if(night.booking) return reject(res,'Checkout has already started.')
+  if(['lock','reopen','rotate','remove','timer'].includes(action) && night.host!==user)
+    return reject(res,'Only the host can do that.',403)
+  if(action==='leave'){
+    if(night.host===user) return reject(res,'The host cannot leave the room.')
+    night.members=night.members.filter(m=>m.user!==user)
+    await night.save()
+    changed(night)
+    return res.json({success:true})
+  } else if(action==='remove'){
+    const guest=night.members.find(m=>m.key===value && m.user!==night.host)
+    if(!guest) return reject(res,'Member not found.')
+    night.members=night.members.filter(m=>m.key!==guest.key)
+    night.invite=randomUUID()
+  } else if(action==='reopen' && night.screening){
+    night.screening=undefined
+    night.voteEnds=undefined
+    night.members.forEach(m=>{m.seat=undefined})
+  } else if(action==='seat' && night.screening){
+    if(req.body.screening!==night.screening) return reject(res,'The screening changed. Refresh your seat choice.')
+    if(value!==null){
+      if(typeof value!=='string' || !/^[A-J][1-9]$/.test(value)) return reject(res,'Invalid seat.',400)
+      const show=await Show.findById(night.screening)
+      if(!show || show.showDateTime<=new Date() || show.occupiedSeats?.[value] ||
+         night.members.some(m=>m.user!==user && m.seat===value)) return reject(res,'That seat is no longer available.')
+    }
+    me.seat=value || undefined
+  } else if(night.screening){
+    return reject(res,'The host has closed voting.')
+  } else if(action==='rotate'){
+    night.invite=randomUUID()
+  } else if(action==='timer'){
+    if(![null,0,30,60,180,300].includes(value)) return reject(res,'Invalid voting duration.',400)
+    night.voteEnds=value===null ? undefined : new Date(Date.now()+value*1000)
+  } else if(night.voteEnds && night.voteEnds<=new Date() && ['movie','time'].includes(action)){
+    return reject(res,'Voting has ended. Ask the host to reopen it.')
+  } else if(action==='movie'){
+    if(value!==null && (!text(value,128) || !await Show.exists({movie:value,showDateTime:{$gt:new Date()}})))
+      return reject(res,'That film has no upcoming shows.')
+    me.movie=value || undefined
+    me.show=undefined
+  } else if(action==='time' && value===null){
+    me.show=undefined
+  } else if(action==='time' || action==='lock'){
+    const show=id(value) && await Show.findById(value)
+    if(!show || show.showDateTime<=new Date() || 90-Object.keys(show.occupiedSeats || {}).length<night.members.length)
+      return reject(res,'That screening is no longer available for your group.')
+    if(action==='lock'){
+      if(!night.members.some(m=>m.show===value)) return reject(res,'Choose a screening with at least one vote.')
+      night.screening=value
+      night.voteEnds=undefined
+    } else {
+      if(me.movie!==String(show.movie)) return reject(res,'Vote for that movie first.')
+      me.show=value
+    }
+  } else return reject(res,'Invalid room action.',400)
+  await night.save()
+  changed(night)
+  res.json(await snapshot(night,user))
+}))
+
+export default router
