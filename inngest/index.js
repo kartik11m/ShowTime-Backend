@@ -1,5 +1,8 @@
 import { Inngest } from "inngest";
 import User from "../models/User.js";
+import {processCancellation} from '../controllers/cancellation.js'
+import {deliverRefundNotice} from '../controllers/refundNotice.js'
+import {sendShowNotice} from '../controllers/screening.js'
 import Night from '../models/Night.js';
 import Booking from "../models/Booking.js";
 import Show from "../models/Show.js";
@@ -86,7 +89,7 @@ const sendShowReminders = inngest.createFunction(
 		// Prepare reminder tasks
 		const reminderTasks = await step.run("prepare-reminder-tasks",async ()=>{
 			const shows = await Show.find({
-				showTime: {$gte: windowStart, $lte: in8Hours},
+				cancelledAt:null,showDateTime: {$gte: windowStart, $lte: in8Hours},
 			}).populate('movie');
 
 			const tasks = [];
@@ -105,7 +108,7 @@ const sendShowReminders = inngest.createFunction(
 						userEmail: user.email,
 						userName: user.name,
 						movieTitle: show.movie.title,
-						showTime: show.showTime,
+						showTime: show.showDateTime,
 					})
 				}
 			}
@@ -195,7 +198,7 @@ const sendBookingConfirmationEmail = inngest.createFunction(
             populate: {path: "movie", model:"Movie"}
         }).populate('user');
 
-        if (!booking?.isPaid || !booking.user?.email || !booking.show?.movie) return;
+        if (!booking?.isPaid || booking.cancelledAt || !booking.user?.email || !booking.show?.movie) return;
         const title = booking.show.movie.title.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
         const date = new Date(booking.show.showDateTime).toUTCString();
         await sendEmail({
@@ -210,7 +213,19 @@ const sendBookingConfirmationEmail = inngest.createFunction(
 )
 
 // Create an empty array where we'll export future Inngest functions
+const retryRefunds=inngest.createFunction({id:'reconcile-ticket-refunds'},{cron:'*/5 * * * *'},async()=>{
+    const changes=await Booking.find({showNoticeDue:{$lte:new Date()}}).select('_id').limit(100)
+    await Promise.allSettled(changes.map(row=>sendShowNotice(row._id)))
+    const notices=await Booking.find({refundNoticeDue:{$lte:new Date()}}).select('_id').sort({refundNoticeDue:1}).limit(20)
+    await Promise.all(notices.map(row=>deliverRefundNotice(row._id)))
+    const requests=await Booking.find({refundState:{$in:['queued','pending']},refundedAt:null})
+        .select('+cancelIntent +cancelRefundId +checkoutSession').sort({updatedAt:1}).limit(40)
+    const outcomes=await Promise.allSettled(requests.map(row=>processCancellation(row)))
+    if(outcomes.some(r=>r.status==='rejected')) throw Error('Ticket refunds need another retry')
+})
+
 export const functions = [
+    retryRefunds,
     syncUserCreation,
     syncUserDeletion,
     syncUserUpdation,
