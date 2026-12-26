@@ -2,9 +2,11 @@ import express from 'express'
 import {EventEmitter} from 'node:events'
 import {randomUUID} from 'node:crypto'
 import Night from '../models/Night.js'
+import {play,publicGame} from './games.js'
 import Show from '../models/Show.js'
 import {trailerKey} from '../controllers/trailer.js'
 import Booking from '../models/Booking.js'
+import {watchPulse,clearWatch} from './watchPulse.js'
 
 const router=express.Router()
 const updates=new EventEmitter()
@@ -14,7 +16,7 @@ const reactions=['👍','❤️','😂','🍿','🔥','😮']
 // Notify local listeners immediately. A bounded wait also catches writes on other instances.
 async function readLive(room,user,after,res){
   if(!id(room)) return null
-  const read=()=>Night.findOne({_id:room,'members.user':user}).select('chatVersion __v +chat party')
+  const read=()=>Night.findOne({_id:room,'members.user':user}).select('chatVersion __v +chat party +game members.key members.user')
   if(!after) return read()
   let timer,wake
   const ready=new Promise(resolve=>{wake=resolve})
@@ -23,7 +25,9 @@ async function readLive(room,user,after,res){
   try{
     const night=await read()
     if(!night || after!==night.__v+'.'+night.chatVersion) return night
-    timer=setTimeout(wake,8000)
+    if(night.game && !night.game.done && night.game.deadline<=Date.now() && !res.locals.revealed) return night
+    const remaining=night.game?.deadline-Date.now()
+    timer=setTimeout(wake,!night.game?.done && remaining>0 ? Math.min(remaining+10,8000) : 8000)
     await ready
     // Recheck membership after a wait, including when a member was removed.
     return res.destroyed ? null : read()
@@ -44,7 +48,7 @@ const protect=(handler)=>async(req,res)=>{
     await handler(req,res,user)
   } catch(error){
     if(error.name==='VersionError') return reject(res,'Someone just updated the room. Please try again.')
-    console.error(error.message)
+    console.error('Room update failed',error.name,error.code)
     reject(res,'Unable to update the room. Please try again.',500)
   }
 }
@@ -53,14 +57,21 @@ async function snapshot(night,user){
   const host=night.host===user
   const show=night.screening && await Show.findOne({_id:night.screening,cancelledAt:null}).populate('movie','title poster_path runtime')
   const booking=night.booking && await Booking.findById(night.booking).select('isPaid paymentLink')
+  const shares=night.split?await Booking.find({_id:{$in:night.members.map(m=>m.share).filter(Boolean)}}).select('user isPaid cancelledAt refundedAt paymentLink'):[]
   return {
-    id:night.id,title:night.title,host,revision:night.__v,
+    id:night.id,title:night.title,host,revision:night.__v,watch:!!night.watch,
     serverTime:Date.now(),voteEnds:night.voteEnds,
     invite:host && !night.screening ? night.invite : undefined,
-    members:night.members.map(m=>({
+    split:night.split,
+    members:night.members.map(m=>{
+      const ticket=shares.find(b=>b.user===m.user)
+      return {
+      plan:m.plan,virtualSeat:m.virtualSeat,
+      status:ticket?(ticket.cancelledAt||ticket.refundedAt?'Cancelled':ticket.isPaid?'Paid':'Pending'):m.share?'Processing':null,
+      resume:m.user===user&&!ticket?.cancelledAt?ticket?.paymentLink:undefined,
       key:m.key,name:m.name,me:m.user===user,host:m.user===night.host,
       movie:m.movie,show:m.show,seat:m.seat
-    })),
+    }}),
     locked:!!night.screening,
     screening:show && {id:show.id,time:show.showDateTime,price:show.showPrice,
       movie:show.movie,occupied:Object.keys(show.occupiedSeats || {})},
@@ -72,14 +83,14 @@ async function snapshot(night,user){
 
 router.get('/',protect(async(req,res,user)=>{
   const rooms=await Night.find({'members.user':user}).sort({updatedAt:-1})
-  res.json({rooms:rooms.map(n=>({id:n.id,title:n.title,count:n.members.length,locked:!!n.screening,host:n.host===user}))})
+  res.json({rooms:rooms.map(n=>({id:n.id,title:n.title,count:n.members.length,locked:!!n.screening,host:n.host===user,watch:!!n.watch}))})
 }))
 
 router.post('/',protect(async(req,res,user)=>{
   const {title,name}=req.body || {}
   if(!text(title,64) || !text(name,32)) return reject(res,'Enter a room name and your display name.',400)
-  const night=await Night.create({title,host:user,members:[{user,name}]})
-  res.json({id:night.id})
+  const night=await Night.create({title,host:user,watch:req.body.watch===true,members:[{user,name}]})
+  res.json({id:night.id,watch:!!night.watch})
 }))
 
 router.post('/join',protect(async(req,res,user)=>{
@@ -94,17 +105,45 @@ router.post('/join',protect(async(req,res,user)=>{
     await night.save()
     changed(night)
   }
-  res.json({id:night.id})
+  res.json({id:night.id,watch:!!night.watch})
 }))
 
 const findRoom=(room,user)=>id(room) ? Night.findOne({_id:room,'members.user':user}) : null
 
+router.post('/:room/media',protect(async(req,res,user)=>{
+  const night=await findRoom(req.params.room,user)
+  if(!night?.watch) return reject(res,'Watch room closed.',404)
+  res.json(await watchPulse(night,user,req.body))
+}))
+
 router.get('/:room/live',protect(async(req,res,user)=>{
-  const night=await readLive(req.params.room,user,req.query.after,res)
+  res.locals.revealed=req.query.after?.endsWith('-done')
+  const night=await readLive(req.params.room,user,req.query.after?.replace(/-done$/,''),res)
   if(res.destroyed) return
   if(!night) return reject(res,'Room unavailable.',404)
-  res.json({revision:night.__v,cursor:night.__v+'.'+night.chatVersion,messages:night.chat,
-    serverTime:Date.now(),party:night.party})
+  const game=publicGame(night.game,night.members.find(m=>m.user===user)?.key)
+  res.json({revision:night.__v,cursor:night.__v+'.'+night.chatVersion+(game?.done?'-done':''),messages:night.chat,
+    serverTime:Date.now(),party:night.party,game})
+}))
+
+router.post('/:room/game',protect(async(req,res,user)=>{
+  if(!id(req.params.room)) return reject(res,'Invalid room.',400)
+  const filter={_id:req.params.room,watch:true,'members.user':user}
+  for(let attempt=0;attempt<6;attempt++){
+    const night=await Night.findOne(filter).select('+game')
+    if(!night) return reject(res,'Room unavailable.',404)
+    const key=night.members.find(m=>m.user===user).key
+    const rev=night.game?.rev??null
+    const next=play(night.game,req.body||{},key,night.members.map(m=>m.key),user===night.host)
+    if(typeof next==='string') return reject(res,next)
+    const update=next?{$set:{game:{...next,rev:randomUUID()}}}:{$unset:{game:1}}
+    const result=await Night.updateOne({...filter,__v:night.__v,'game.rev':rev},{...update,$inc:{chatVersion:1}})
+    if(result.modifiedCount){
+      changed(night)
+      return res.json({success:true})
+    }
+  }
+  reject(res,'Busy round. Try again.')
 }))
 
 router.post('/:room/party',protect(async(req,res,user)=>{
@@ -186,10 +225,34 @@ router.post('/:room',protect(async(req,res,user)=>{
   if(!night) return reject(res,'Room unavailable.',404)
   const {action,value}=req.body || {}
   const me=night.members.find(m=>m.user===user)
+  if(action==='end'){
+    if(night.host!==user) return reject(res,'Only the host can end this room.',403)
+    await Night.deleteOne({_id:night.id,host:user})
+    changed(night)
+    if(night.watch) await clearWatch(night.id)
+    return res.json({success:true})
+  }
+  if(night.watch && action==='sit'){
+    if(value!==null&&(typeof value!=='string'||!/^[A-J][1-9]$/.test(value)||night.members.some(m=>m.virtualSeat===value&&m.user!==user)))return reject(res,'Choose another seat.')
+    me.virtualSeat=value||undefined
+    await night.save()
+    changed(night)
+    return res.json(await snapshot(night,user))
+  }
+  if(night.watch && !['leave','remove','rotate'].includes(action)) return reject(res,'Invalid watch room action.',400)
+  if(night.split&&action!=='seat')return reject(res,'Separate checkout is active. End the room to start a new plan.')
+  if(action==='seat'&&me.share)return reject(res,'Your checkout has already started.')
   if(night.booking) return reject(res,'Checkout has already started.')
   if(['lock','reopen','rotate','remove','timer'].includes(action) && night.host!==user)
     return reject(res,'Only the host can do that.',403)
-  if(action==='leave'){
+  if(action==='split'&&night.host===user&&night.screening&&night.members.length>1){
+    night.split=true
+  }else if(action==='plan'&&!night.screening){
+    const {from,to,budget,genre}=value||{}
+    if(!Number.isFinite(budget)||budget<0||typeof genre!=='string'||genre.length>30||
+       ![from,to].every(t=>t===null||Number.isFinite(t))||(from&&to&&from>=to))return reject(res,'Check your planning preferences.')
+    me.plan={from,to,budget,genre}
+  }else if(action==='leave'){
     if(night.host===user) return reject(res,'The host cannot leave the room.')
     night.members=night.members.filter(m=>m.user!==user)
     await night.save()
@@ -220,7 +283,7 @@ router.post('/:room',protect(async(req,res,user)=>{
   } else if(action==='timer'){
     if(![null,0,30,60,180,300].includes(value)) return reject(res,'Invalid voting duration.',400)
     night.voteEnds=value===null ? undefined : new Date(Date.now()+value*1000)
-  } else if(night.voteEnds && night.voteEnds<=new Date() && ['movie','time'].includes(action)){
+  } else if(night.voteEnds && night.voteEnds<=new Date() && ['movie','time','pickPlan'].includes(action)){
     return reject(res,'Voting has ended. Ask the host to reopen it.')
   } else if(action==='movie'){
     if(value!==null && (!text(value,128) || !await Show.exists({cancelledAt:null,movie:value,showDateTime:{$gt:new Date()}})))
@@ -229,7 +292,7 @@ router.post('/:room',protect(async(req,res,user)=>{
     me.show=undefined
   } else if(action==='time' && value===null){
     me.show=undefined
-  } else if(action==='time' || action==='lock'){
+  } else if(action==='time' || action==='lock'||action==='pickPlan'){
     const show=id(value) && await Show.findOne({_id:value,cancelledAt:null})
     if(!show || show.showDateTime<=new Date() || 90-Object.keys(show.occupiedSeats || {}).length<night.members.length)
       return reject(res,'That screening is no longer available for your group.')
@@ -238,6 +301,7 @@ router.post('/:room',protect(async(req,res,user)=>{
       night.screening=value
       night.voteEnds=undefined
     } else {
+      if(action==='pickPlan')me.movie=String(show.movie)
       if(me.movie!==String(show.movie)) return reject(res,'Vote for that movie first.')
       me.show=value
     }
