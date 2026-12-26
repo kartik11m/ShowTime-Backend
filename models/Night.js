@@ -7,7 +7,10 @@ const member = new mongoose.Schema({
   name: {type:String,required:true,trim:true,maxlength:32},
   movie: String,
   show: String,
-  seat: String
+  seat: String,
+  virtualSeat:String,
+  share:mongoose.Schema.Types.ObjectId,
+  plan:{type:mongoose.Schema.Types.Mixed}
 },{_id:false})
 
 const chatMessage = new mongoose.Schema({
@@ -20,12 +23,15 @@ const chatMessage = new mongoose.Schema({
 
 const nightSchema = new mongoose.Schema({
   title: {type:String,required:true,trim:true,maxlength:64},
+  watch: Boolean,
   host: {type:String,required:true},
   invite: {type:String,default:randomUUID,unique:true},
   members: [member],
   screening: String,
+  split:Boolean,
   voteEnds: Date,
   // Chat writes must not advance the seat/checkout revision (__v).
+  game: {type:mongoose.Schema.Types.Mixed,select:false},
   chatVersion: {type:Number,default:0},
   party: {
     playback: {movieId:String,title:String,videoKey:String,playing:Boolean,position:Number,at:Number},
