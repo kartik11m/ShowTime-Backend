@@ -51,7 +51,7 @@ const protect=(handler)=>async(req,res)=>{
 
 async function snapshot(night,user){
   const host=night.host===user
-  const show=night.screening && await Show.findById(night.screening).populate('movie','title poster_path runtime')
+  const show=night.screening && await Show.findOne({_id:night.screening,cancelledAt:null}).populate('movie','title poster_path runtime')
   const booking=night.booking && await Booking.findById(night.booking).select('isPaid paymentLink')
   return {
     id:night.id,title:night.title,host,revision:night.__v,
@@ -129,7 +129,7 @@ router.post('/:room/party',protect(async(req,res,user)=>{
     // Pin one provider video across pauses, reconnects and catalog changes.
     let title=current?.title, videoKey=current?.videoKey
     if(movieId!==current?.movieId || !videoKey){
-      const show=await Show.findOne({movie:movieId,showDateTime:{$gte:new Date()}})
+      const show=await Show.findOne({cancelledAt:null,movie:movieId,showDateTime:{$gte:new Date()}})
         .populate('movie','title original_language')
       if(!show?.movie) return reject(res,'This film is no longer showing.',404)
       title=show.movie.title
@@ -208,7 +208,7 @@ router.post('/:room',protect(async(req,res,user)=>{
     if(req.body.screening!==night.screening) return reject(res,'The screening changed. Refresh your seat choice.')
     if(value!==null){
       if(typeof value!=='string' || !/^[A-J][1-9]$/.test(value)) return reject(res,'Invalid seat.',400)
-      const show=await Show.findById(night.screening)
+      const show=await Show.findOne({_id:night.screening,cancelledAt:null})
       if(!show || show.showDateTime<=new Date() || show.occupiedSeats?.[value] ||
          night.members.some(m=>m.user!==user && m.seat===value)) return reject(res,'That seat is no longer available.')
     }
@@ -223,14 +223,14 @@ router.post('/:room',protect(async(req,res,user)=>{
   } else if(night.voteEnds && night.voteEnds<=new Date() && ['movie','time'].includes(action)){
     return reject(res,'Voting has ended. Ask the host to reopen it.')
   } else if(action==='movie'){
-    if(value!==null && (!text(value,128) || !await Show.exists({movie:value,showDateTime:{$gt:new Date()}})))
+    if(value!==null && (!text(value,128) || !await Show.exists({cancelledAt:null,movie:value,showDateTime:{$gt:new Date()}})))
       return reject(res,'That film has no upcoming shows.')
     me.movie=value || undefined
     me.show=undefined
   } else if(action==='time' && value===null){
     me.show=undefined
   } else if(action==='time' || action==='lock'){
-    const show=id(value) && await Show.findById(value)
+    const show=id(value) && await Show.findOne({_id:value,cancelledAt:null})
     if(!show || show.showDateTime<=new Date() || 90-Object.keys(show.occupiedSeats || {}).length<night.members.length)
       return reject(res,'That screening is no longer available for your group.')
     if(action==='lock'){
