@@ -52,7 +52,7 @@ export async function latePayment(session){
   if(row) await runJobs([row])
 }
 
-async function closeCheckout(row){
+export async function closeCheckout(row){
   if(!row.checkoutSession) return
   const sessions=new Stripe(process.env.STRIPE_SECRET_KEY).checkout.sessions
   const payment=await sessions.retrieve(row.checkoutSession)
@@ -70,7 +70,11 @@ async function runJobs(rows){
   }
 }
 
-export async function changeScreening(req,res){
+export function changeScreening(req,res){
+  return applyChange(req,res,runJobs)
+}
+
+export async function applyChange(req,res,dispatch){
   const id=req.params.id
   const {action,version,expected,time,price}=req.body || {}
   const cancel=action==='cancel'
@@ -105,7 +109,7 @@ export async function changeScreening(req,res){
     })
     if(!result) return conflict(res)
     res.json({success:true})
-    void runJobs(result).catch(()=>console.warn('Screening tasks deferred'))
+    void dispatch(result).catch(()=>console.warn('Screening tasks deferred'))
   }catch(error){
     console.error('Screening update failed',error.name,error.code)
     res.status(503).json({message:'Unable to update this screening. Refresh and try again.'})
