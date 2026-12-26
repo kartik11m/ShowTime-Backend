@@ -6,7 +6,7 @@ export async function verifyTicket(req, res) {
     if (typeof token !== 'string' || !/^[a-f0-9-]{36}$/.test(token)) {
         return res.status(400).json({success:false, message:'Invalid ticket'})
     }
-    const filter = {ticketToken:token, isPaid:true}
+    const filter = {ticketToken:token, isPaid:true,cancelledAt:null}
     const booking = await Booking.findOne(filter).populate({
         path:'show', populate:{path:'movie',select:'title runtime'}
     })
