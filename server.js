@@ -35,6 +35,8 @@ app.use('/api/booking', bookingRouter)
 app.use('/api/admin', adminRouter)
 app.use('/api/user', userRouter)
 app.use('/api/nights', nightRouter)
+import social from './routes/social.js'
+app.use('/api/social',social)
 
 app.listen(port, () => console.log(`Server listening at http://localhost:${port}`));
 
