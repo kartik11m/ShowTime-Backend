@@ -13,11 +13,11 @@ test('only a paid, unexpired group ticket can be admitted once',async t=>{
   let paid=false,used=false
   const show={movie:{title:'Sample film',runtime:90},showDateTime:new Date(Date.now()-120*60000)}
   t.mock.method(Booking,'findOne',filter=>{
-    assert.deepEqual(filter,{ticketToken:token,isPaid:true})
+    assert.deepEqual(filter,{ticketToken:token,isPaid:true,cancelledAt:null})
     return {populate:async()=>paid ? {show,bookedSeats:['A1','A2'],checkedInAt:used} : null}
   })
   t.mock.method(Booking,'findOneAndUpdate',(filter,update)=>{
-    assert.deepEqual(filter,{ticketToken:token,isPaid:true,checkedInAt:null})
+    assert.deepEqual(filter,{ticketToken:token,isPaid:true,cancelledAt:null,checkedInAt:null})
     assert.ok(update.$set.checkedInAt instanceof Date)
     if(used) return null
     used=true
