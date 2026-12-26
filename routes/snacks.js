@@ -1,4 +1,6 @@
 import express from 'express'
+import {registerSnackPush,pushSnackReady} from '../snackPush.js'
+import {EventEmitter} from 'node:events'
 import Stripe from 'stripe'
 import SnackOrder,{confirmSnack} from '../models/SnackOrder.js'
 import {protectAdmin} from '../middleware/auth.js'
@@ -43,6 +45,7 @@ router.use((req,res,next)=>{
   next()
 })
 
+registerSnackPush(router)
 router.post('/checkout',async(req,res)=>{
   const {request,cart}=req.body || {}
   const priced=quote(cart)
@@ -82,16 +85,49 @@ router.get('/orders',async(req,res)=>{
   const orders=await SnackOrder.find({...filter,status:{$ne:'pending'}}).select(fields).sort({paidAt:-1}).limit(30)
   res.json({orders,confirmation})
 })
+const updates=new EventEmitter()
+router.get('/tracking',async(req,res)=>{
+  const read=async()=>{
+    const orders=await SnackOrder.find({user:req.customer,status:{$ne:'pending'}})
+      .select('code status updatedAt -_id').sort({updatedAt:-1}).lean()
+    return {cursor:orders[0]?.updatedAt?.toISOString() || 'empty',
+      statuses:Object.fromEntries(orders.map(o=>[o.code,o.status]))}
+  }
+  let wake,timer
+  const change=new Promise(resolve=>{wake=resolve})
+  updates.once(req.customer,wake)
+  res.once('close',wake)
+  try{
+    let data=await read()
+    if(req.query.after===data.cursor){
+      timer=setTimeout(wake,15000)
+      await change
+      if(res.destroyed) return
+      data=await read()
+    }
+    res.json(data)
+  }finally{
+    clearTimeout(timer)
+    updates.off(req.customer,wake)
+    res.off('close',wake)
+  }
+})
 router.get('/queue',protectAdmin,async(req,res)=>{
-  const orders=await SnackOrder.find({status:{$in:['paid','ready']}}).select(fields).sort({paidAt:1})
+  const {code}=req.query
+  if(code!==undefined && (typeof code!=='string'||! /^[A-F0-9]{10}$/.test(code)))
+    return res.status(400).json({message:'Invalid pickup code.'})
+  const filter=code?{code,status:{$ne:'pending'}}:{status:{$in:['paid','ready']}}
+  const orders=await SnackOrder.find(filter).select(fields).sort({paidAt:1})
   res.json({orders})
 })
 router.post('/queue/:id',protectAdmin,async(req,res)=>{
   const status=req.body?.status
   if(!['ready','collected'].includes(status)||!/^[a-f0-9]{24}$/.test(req.params.id))
     return res.status(400).json({message:'Invalid order update.'})
-  const result=await SnackOrder.updateOne({_id:req.params.id,status:status==='ready'?'paid':'ready'},{$set:{status}})
-  if(!result.modifiedCount) return res.status(409).json({message:'Order already updated.'})
+  const result=await SnackOrder.findOneAndUpdate({_id:req.params.id,status:status==='ready'?'paid':'ready'},{$set:{status}})
+  if(!result) return res.status(409).json({message:'Order already updated.'})
+  updates.emit(result.user)
+  if(status==='ready') await pushSnackReady(result).catch(()=>console.warn('Pickup push unavailable'))
   res.json({success:true})
 })
 router.use((err,req,res,next)=>{
