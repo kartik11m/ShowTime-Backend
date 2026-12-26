@@ -9,6 +9,8 @@ import Night from './models/Night.js'
 import Movie from './models/Movie.js'
 import Show from './models/Show.js'
 import Booking from './models/Booking.js'
+import SnackOrder from './models/SnackOrder.js'
+import {settleBooking} from './controllers/stripeWebhooks.js'
 import nights from './routes/nightRoutes.js'
 import {createBooking} from './controllers/bookingController.js'
 import {inngest} from './inngest/index.js'
@@ -134,17 +136,36 @@ test('private rooms, voting, racing seats and one host payment',{skip:!port},asy
   process.env.STRIPE_SECRET_KEY='sk_test_dummy'
   const sessions=Object.getPrototypeOf(new Stripe('sk_test_dummy').checkout.sessions)
   t.mock.method(sessions,'create',async params=>{
+    if(params.line_items.length===1){
+      assert.equal(params.line_items[0].price_data.unit_amount,1200)
+      return {id:'solo',url:'https://example.invalid/solo',expires_at:123}
+    }
     assert.equal(params.line_items[0].price_data.unit_amount,2400)
+    assert.equal(params.line_items[1].price_data.unit_amount,500)
+    assert.equal(params.line_items[1].quantity,2)
     return {id:'fixture',url:'https://example.invalid/checkout',expires_at:123}
   })
   t.mock.method(inngest,'send',async()=>({}))
+  payload.snacks=[{sku:'butter-Regular',quantity:2}]
+  await send('host','/pay',{...payload,snackTotal:1},400)
+  payload.snackTotal=1000
   assert.equal((await send('host','/pay',payload)).success,true)
   await send('host','/pay',payload,409)
   assert.equal((await send('stranger','/pay',{showId:show.id,selectedSeats:['F5','F6']})).success,false)
   assert.deepEqual((await Show.findById(show.id)).occupiedSeats,{A1:'taken',F4:'host',F5:'host'})
   assert.equal((await room()).payment,'pending')
   assert.equal((await send('guest',path)).resume,undefined)
-  await Booking.updateOne({user:'host'},{$set:{isPaid:true}})
+  const booking=await Booking.findOne({user:'host'})
+  assert.equal(booking.amount,34)
+  const session={id:'fixture',payment_status:'paid',mode:'payment',currency:'usd',amount_total:3400,metadata:{bookingId:booking.id}}
+  await settleBooking({...session,amount_total:2400})
+  assert.equal(await SnackOrder.countDocuments(),0)
+  await settleBooking(session)
+  await settleBooking(session)
+  assert.equal(await SnackOrder.countDocuments(),1)
+  assert.equal((await Booking.findById(booking.id)).pickupCode,(await SnackOrder.findOne()).code)
+  await send('solo','/pay',{showId:show.id,selectedSeats:['G1']})
+  assert.equal((await Booking.findOne({user:'solo'})).amount,12)
   assert.equal((await send('guest',path)).payment,'paid')
   assert.equal(await Night.countDocuments(),1)
   for(let n=0;n<81;n++) await send('host',path+'/chat',{body:'Message '+n})
