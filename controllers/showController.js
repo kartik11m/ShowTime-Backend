@@ -4,21 +4,28 @@ import Show from "../models/Show.js";
 import {inngest} from "../inngest/index.js"
 import mongoose from "mongoose";
 
-// API to get now playing movies from TMDB API
-export const getNowPlayingMovies = async (req,res) =>{
+async function tmdb(path){
+    const options={timeout:3500,headers:{Authorization:'Bearer '+process.env.TMDB_API_KEY}}
     try{
-        const {data} = await axios.get('https://api.themoviedb.org/3/movie/now_playing',{
-            headers: {Authorization: `Bearer ${process.env.TMDB_API_KEY}`}
-        });
-
-        const movies = data.results;
-        res.json({success: true,movies: movies})
-    }catch(error){
-        console.error(error);
-        res.json({success:false, message:error.message})
+        return await axios.get('https://api.tmdb.org/3/movie/'+path,options)
+    }catch{
+        return axios.get('https://api.themoviedb.org/3/movie/'+path,options)
     }
 }
 
+export const getNowPlayingMovies = async (req,res) =>{
+    try{
+        const {data}=await tmdb('now_playing')
+        if(data.results?.length) return res.json({success:true,movies:data.results})
+    }catch{ /* Saved movies can still be scheduled offline. */ }
+    try{
+        const saved=await Movie.find().select('title poster_path vote_average release_date')
+            .sort({release_date:-1}).limit(100).lean()
+        res.json({success:true,saved:true,movies:saved.map(m=>({...m,id:m._id}))})
+    }catch{
+        res.json({success:false,message:'Movie catalog unavailable'})
+    }
+}
 
 // API to add a new show to the database
 export const addShow = async(req,res)=>{
@@ -30,12 +37,7 @@ export const addShow = async(req,res)=>{
         if(!movie){
             // Fetch movie details and credits from TMDB API.
             const [movieDetailsResponse,movieCreditsResponse] = await Promise.all([
-                axios.get(`https://api.themoviedb.org/3/movie/${movieId}`,{
-                    headers: {Authorization: `Bearer ${process.env.TMDB_API_KEY}`}}),
-
-                    axios.get(`https://api.themoviedb.org/3/movie/${movieId}/credits`,{
-                        headers: {Authorization: `Bearer ${process.env.TMDB_API_KEY}`}
-                    })
+                tmdb(movieId), tmdb(movieId+"/credits")
             ]);
 
             const movieApiData = movieDetailsResponse.data;
@@ -94,7 +96,7 @@ export const addShow = async(req,res)=>{
 
 export const getShows = async(req,res) =>{
     try{
-        const shows = await Show.find({showDateTime: {$gte: new Date()}}).populate('movie').sort({showDateTime: 1});
+        const shows = await Show.find({cancelledAt:null,showDateTime: {$gte: new Date()}}).populate('movie').sort({showDateTime: 1});
         
         const movies = new Map();
         const screenings = [];
@@ -122,7 +124,7 @@ export const getShow = async(req ,res) =>{
             return res.json({success: false, message: "A valid movieId is required."});
         }
         // get all upcoming shows for the movie
-        const shows = await Show.find({movie: movieId, showDateTime:{$gte: new Date()}})
+        const shows = await Show.find({cancelledAt:null,movie: movieId, showDateTime:{$gte: new Date()}})
 
         const movie = await Movie.findById(movieId);
         const dateTime = {};
@@ -132,10 +134,11 @@ export const getShow = async(req ,res) =>{
             if(!dateTime[date]){
                 dateTime[date] = [];
             }
-            dateTime[date].push({time: show.showDateTime, showId: show._id});
+            dateTime[date].push({time: show.showDateTime, showId: show._id, price:show.showPrice});
         })
         res.json({success: true , movie,dateTime})
     }catch(error){
         res.json({success: false, message: error.message});
     }
 }
+
