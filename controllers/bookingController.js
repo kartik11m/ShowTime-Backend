@@ -3,6 +3,7 @@ import { inngest } from "../inngest/index.js";
 import Booking from "../models/Booking.js";
 import Show from "../models/Show.js"
 import stripe from "stripe"
+import {quote} from '../routes/snacks.js'
 
 // Claim every seat in a single conditional write, shared by solo and room checkouts.
 export const createBooking = async (req,res) =>{
@@ -18,6 +19,9 @@ export const createBooking = async (req,res) =>{
            !selectedSeats.every(seat=>typeof seat==='string' && /^[A-J][1-9]$/.test(seat))){
             return res.status(400).json({success:false,message:'Invalid seat selection'})
         }
+        const snacks=req.body.snacks===undefined?null:quote(req.body.snacks)
+        if(req.body.snacks!==undefined && (!snacks || snacks.total!==req.body.snackTotal))
+            return res.status(400).json({success:false,message:'Review snack quantities and prices before checkout.'})
         booking=new Booking({show:showId,user:userId,bookedSeats:selectedSeats})
         if(roomId!==undefined){
             if(typeof roomId!=='string' || !/^[a-f0-9]{24}$/.test(roomId)) return res.sendStatus(400)
@@ -31,15 +35,23 @@ export const createBooking = async (req,res) =>{
         }
         const empty=Object.fromEntries(selectedSeats.map(s=>['occupiedSeats.'+s,{$exists:false}]))
         const owners=Object.fromEntries(selectedSeats.map(s=>['occupiedSeats.'+s,userId]))
-        claimed=await Show.findOneAndUpdate({_id:showId,showDateTime:{$gt:new Date()},...empty},
+        const expected=req.body.expectedTime
+        const conditions=expected?{showPrice:Number(req.body.expectedPrice),$and:[{showDateTime:new Date(expected)}]}:{}
+        claimed=await Show.findOneAndUpdate({_id:showId,cancelledAt:null,...conditions,showDateTime:{$gt:new Date()},...empty},
             {$set:owners},{new:true})
         if(!claimed) throw new Error('Seats unavailable')
         await claimed.populate('movie')
         const showData=claimed
-        booking.amount=claimed.showPrice*selectedSeats.length
+        const tickets=Math.round(claimed.showPrice*selectedSeats.length*100)
+        if(snacks){
+            booking.snacks=snacks.items
+            booking.snackTotal=snacks.total
+        }
+        booking.amount=(tickets+(snacks?.total || 0))/100
         await booking.save()
 
         //  Stripe Gateway Initialize
+        if(!await Show.exists({_id:showId,cancelledAt:null,showDateTime:claimed.showDateTime})) throw Error('Screening changed')
         const stripeInstance = new stripe(process.env.STRIPE_SECRET_KEY);
 
         // Creating line items to for Stripe
@@ -49,11 +61,15 @@ export const createBooking = async (req,res) =>{
                 product_data:{
                     name: showData.movie.title,
                 },
-                unit_amount: Math.round(booking.amount * 100)
+                unit_amount: tickets
             },
             quantity: 1
         }]
 
+        for(const item of snacks?.items || []){
+            line_items.push({quantity:item.quantity,price_data:{currency:'usd',
+                unit_amount:item.price,product_data:{name:item.name}}})
+        }
         session = await stripeInstance.checkout.sessions.create({
             success_url: `${origin}/my-bookings?booking=${booking._id}`,
             cancel_url: room ? `${origin}/night/${room.id}` : `${origin}/my-bookings`,
@@ -68,6 +84,11 @@ export const createBooking = async (req,res) =>{
         booking.checkoutSession = session.id;
         booking.paymentLink = session.url;
         await booking.save();
+        if(await Booking.exists({_id:booking.id,showCancelled:true})){
+            booking.paymentLink=''
+            await stripeInstance.checkout.sessions.expire(session.id)
+            return res.json({success:false,message:'This screening was cancelled.'})
+        }
 
         // Release seats only after Checkout has expired.
         await inngest.send({
@@ -103,6 +124,7 @@ export const getOccupiedSeats = async (req,res) =>{
         const {showId} = req.params;
         const showData = await Show.findById(showId);
 
+        if(!showData || showData.cancelledAt) return res.json({success:false,message:'Screening unavailable'})
         const occupiedSeats = Object.keys(showData.occupiedSeats || {});
 
         res.json({success: true, occupiedSeats});
