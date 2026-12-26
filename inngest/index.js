@@ -2,7 +2,7 @@ import { Inngest } from "inngest";
 import User from "../models/User.js";
 import {processCancellation} from '../controllers/cancellation.js'
 import {deliverRefundNotice} from '../controllers/refundNotice.js'
-import {sendShowNotice} from '../controllers/screening.js'
+import {sendShowNotice,closeCheckout} from '../controllers/screening.js'
 import Night from '../models/Night.js';
 import Booking from "../models/Booking.js";
 import Show from "../models/Show.js";
@@ -74,6 +74,7 @@ const releaseSeatsAndDeleteBooking = inngest.createFunction(
             const fields = Object.fromEntries(removed.bookedSeats.map(seat=>['occupiedSeats.'+seat,removed.user]));
             await Show.updateOne({_id:removed.show,...fields}, {$unset:fields});
             await Night.updateOne({booking:removed._id},{$unset:{booking:1},$inc:{__v:1}});
+            await Night.updateOne({'members.share':removed._id},{$unset:{'members.$.share':1},$inc:{__v:1}});
         });
     }
 )
@@ -214,6 +215,9 @@ const sendBookingConfirmationEmail = inngest.createFunction(
 
 // Create an empty array where we'll export future Inngest functions
 const retryRefunds=inngest.createFunction({id:'reconcile-ticket-refunds'},{cron:'*/5 * * * *'},async()=>{
+    const holds=await Booking.find({showCancelled:true,isPaid:false,cancelledAt:null,checkoutSession:{$ne:null},
+        createdAt:{$gt:new Date(Date.now()-3600000)}}).select('+checkoutSession').limit(90)
+    await Promise.allSettled(holds.map(row=>closeCheckout(row)))
     const changes=await Booking.find({showNoticeDue:{$lte:new Date()}}).select('_id').limit(100)
     await Promise.allSettled(changes.map(row=>sendShowNotice(row._id)))
     const notices=await Booking.find({refundNoticeDue:{$lte:new Date()}}).select('_id').sort({refundNoticeDue:1}).limit(20)
