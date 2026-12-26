@@ -23,9 +23,16 @@ export const createBooking = async (req,res) =>{
         if(req.body.snacks!==undefined && (!snacks || snacks.total!==req.body.snackTotal))
             return res.status(400).json({success:false,message:'Review snack quantities and prices before checkout.'})
         booking=new Booking({show:showId,user:userId,bookedSeats:selectedSeats})
-        if(roomId!==undefined){
+        if(req.body.split===true){
+            if(typeof roomId!=='string'||!/^[a-f0-9]{24}$/.test(roomId)||selectedSeats.length!==1)
+                return res.status(400).json({success:false,message:'Select your own seat.'})
+            room=await Night.findOneAndUpdate({_id:roomId,split:true,screening:showId,booking:null,
+                members:{$elemMatch:{user:userId,seat:selectedSeats[0],share:null}}},
+                {$set:{'members.$.share':booking._id},$inc:{__v:1}})
+            if(!room)return res.status(409).json({success:false,message:'Check your seat or existing ticket.'})
+        }else if(roomId!==undefined){
             if(typeof roomId!=='string' || !/^[a-f0-9]{24}$/.test(roomId)) return res.sendStatus(400)
-            room=await Night.findOne({_id:roomId,host:userId,screening:showId,booking:null})
+            room=await Night.findOne({_id:roomId,host:userId,screening:showId,booking:null,split:{$ne:true}})
             if(!room || room.__v!==revision || selectedSeats.length!==room.members.length ||
                !room.members.every(m=>selectedSeats.includes(m.seat))){
                 return res.status(409).json({success:false,message:'Check the latest group selection before paying.'})
@@ -102,6 +109,7 @@ export const createBooking = async (req,res) =>{
     }catch(error){
         // Never free a group while its Stripe link can still be used.
         if(!session && booking){
+            if(room?.split) await Night.updateOne({'members.share':booking._id},{$unset:{'members.$.share':1},$inc:{__v:1}})
             if(claimed){
                 const owners=Object.fromEntries(booking.bookedSeats.map(s=>['occupiedSeats.'+s,booking.user]))
                 await Show.updateOne({_id:claimed._id,...owners},{$unset:owners})
