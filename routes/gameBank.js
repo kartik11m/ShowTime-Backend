@@ -1,0 +1,112 @@
+// Title, emoji clue, release year, trivia clue
+export const films={
+ Easy: [
+  ['Titanic','🚢🧊💔',1997,'Which film features the Heart of the Ocean necklace?'],
+  ['Jaws','🦈🌊🚤',1975,'Which thriller takes place around Amity Island?'],
+  ['Jurassic Park','🦖🧬🏝️',1993,'Which park uses DNA from mosquitoes preserved in amber?'],
+  ['Up','🎈🏠☁️',2009,'Which adventure takes a house to Paradise Falls?'],
+  ['Home Alone','🏠👦🪤🎄',1990,'Which Christmas comedy features the Wet Bandits?'],
+  ['The Lion King','🦁👑🌅',1994,'Which animated musical takes place in the Pride Lands?'],
+  ["3 Idiots","3️⃣🎓🤪",2009,"Which engineering college comedy popularised “All is well”?"],
+  ["Dangal","👨‍👧‍👧🤼🥇",2016,"Which sports drama follows the Phogat sisters into wrestling?"],
+  ["Lagaan","🏏🌵💰",2001,"Which village bets its land tax on a cricket match?"],
+  ["Sholay","🏍️👬🌵",1975,"Which classic sends two friends to defend Ramgarh from bandits?"],
+  ["PK","👽📻🌍",2014,"Which stranded alien searches for a stolen remote in India?"],
+  ["Chennai Express","🚂🌴💞",2013,"Which train journey takes Rahul from Mumbai towards Tamil Nadu?"],
+  ["Jawan","🚇🩹👮‍♀️",2023,"Which action film starts its vigilante campaign with a Mumbai metro hijacking?"],
+  ["Krrish","🦸‍♂️🎭🇸🇬",2006,"Which masked Indian superhero travels to Singapore to rescue his father?"],
+  ["Don","🕶️💼👥",1978,"Which 1978 thriller has Vijay impersonate a crime boss?"],
+  ["Bajrangi Bhaijaan","👧🇮🇳🤝🇵🇰",2015,"Which film follows Pawan taking a lost Pakistani girl home?"],
+  ["Frozen","❄️👭⛄",2013,"Which animated musical plunges Arendelle into an endless winter?"],
+  ["Finding Nemo","🔎🐠🌊",2003,"Which animated ocean adventure leads to a Sydney dentist’s aquarium?"],
+  ["King Kong","🦍🏙️✈️",1933,"Which 1933 adventure brings a giant ape from Skull Island to New York?"],
+  ["Toy Story","🧸🤠🚀",1995,"Which Pixar feature introduced the toys in Andy’s bedroom?"]
+ ],
+ Medium: [
+  ['Inception','💤🌀🏙️',2010,'Which heist takes place inside dreams?'],
+  ['Interstellar','🚀🪐⌛',2014,'Which space adventure visits a planet where each hour costs seven years on Earth?'],
+  ['Ratatouille','🐀👨‍🍳🇫🇷',2007,'Which animated film takes place in a Paris restaurant kitchen?'],
+  ['The Matrix','💊🕶️💻',1999,'Which film offers a choice between red and blue pills?'],
+  ["Zindagi Na Milegi Dobara","🇪🇸🚗🐂🤿",2011,"Which friends face their fears on a bachelor trip across Spain?"],
+  ["Queen","👑💔✈️🇫🇷",2014,"Which film follows Rani on her honeymoon alone in Europe?"],
+  ["Barfi","🍬🚂🏔️",2012,"Which Darjeeling romance follows Murphy and Jhilmil?"],
+  ["Dil Chahta Hai","👬🚗🌴🌊",2001,"Which film follows Akash, Sameer and Sid from friendship to a falling out?"],
+  ["Gully Boy","🎤🏚️🎧",2019,"Which Mumbai rapper battles his way up from Dharavi?"],
+  ["Taare Zameen Par","⭐🌍🎨",2007,"Which film pairs Ishaan with an art teacher who recognises his dyslexia?"],
+  ["Swades","🇺🇸🚀🇮🇳💡",2004,"Which NASA engineer returns to India and helps a village generate electricity?"],
+  ["Kahaani","🤰🔍🚕",2012,"Which thriller follows Vidya Bagchi searching Kolkata for her missing husband?"],
+  ["Bhool Bhulaiyaa","🏰👻💃",2007,"Which 2007 horror comedy investigates Manjulika in a mansion?"],
+  ["Chak De India","🇮🇳🏑👩‍👩‍👧‍👧",2007,"Which film follows Kabir Khan coaching a women’s hockey team?"],
+  ["The Truman Show","📺🏝️👀",1998,"Whose entire seaside hometown is secretly a television set?"],
+  ["The Martian","🔴🧑‍🚀🥔",2015,"Which survival film turns a Mars habitat into a potato farm?"],
+  ["The Sixth Sense","6️⃣👁️👻",1999,"Which thriller pairs child psychologist Malcolm Crowe with a boy who sees ghosts?"],
+  ["The Hangover","🍻🐅👶🎰",2009,"Which Vegas bachelor party ends with a missing groom and a tiger?"],
+  ["The Devil Wears Prada","😈👠👗",2006,"Which comedy follows an assistant at Runway magazine?"],
+  ["A Quiet Place","🤫👣👂",2018,"Which horror film follows the Abbott family hiding from creatures that hunt by sound?"]
+ ],
+ Hard: [
+  ['Cast Away','✈️🏝️🏐',2000,'Which survival film features a volleyball named Wilson?'],
+  ['Back to the Future','🚗⚡🕰️',1985,'Which film sends a DeLorean to 1955?'],
+  ["Andhadhun","🙈🎹🥚",2018,"Which Pune thriller involves a pianist witnessing a murder while pretending to be blind?"],
+  ["The Lunchbox","🍱✉️🚆",2013,"Which film connects Ila and Saajan through a mistaken tiffin delivery?"],
+  ["Tumbbad","🌧️🪙🕳️",2018,"Which rain-soaked horror film revolves around Hastar and hidden gold?"],
+  ["Masaan","🔥🛶🌊",2015,"Which drama interweaves Devi and Deepak’s lives along the ghats of Varanasi?"],
+  ["Udaan","🛫✍️🏭",2010,"Which film follows aspiring writer Rohan back to his strict father in Jamshedpur?"],
+  ["Piku","🚗🚽👴",2015,"Which film takes an architect and her constipated father on a road trip to Kolkata?"],
+  ["Lootera","🍂🎨💎",2013,"Which romance pairs Pakhi with a thief posing as an archaeologist?"],
+  ["Khosla Ka Ghosla","🏠🪺📜",2006,"Which Delhi comedy has a family trick a land grabber to reclaim their plot?"],
+  ["Drishyam","📺🎥🚌",2015,"Which Hindi thriller follows cable operator Vijay Salgaonkar as he builds an alibi for his family?"],
+  ["October","🔟📅🏨🌼",2018,"Which drama follows hotel trainee Dan after Shiuli falls from a terrace?"],
+  ["Whiplash","🥁🩸🎼",2014,"Which jazz drama pits Andrew Neiman against conductor Terence Fletcher?"],
+  ["Memento","📸🧠🖋️",2000,"Which thriller uses tattoos and instant photos to track an investigation?"],
+  ["The Prestige","🎩⚡👯",2006,"Which film pits two rival London magicians against each other?"],
+  ["Arrival","🛸🗣️⭕",2016,"Which film asks linguist Louise Banks to decipher circular alien writing?"],
+  ["Nightcrawler","🌙📹🚑",2014,"Which thriller follows Lou Bloom selling footage to local news?"],
+  ["The Grand Budapest Hotel","🩷🏨🔑🎂",2014,"Which comedy follows concierge Gustave and lobby boy Zero?"],
+  ["Eternal Sunshine of the Spotless Mind","☀️🧠🧽💔",2004,"Which romance follows Joel and Clementine through a memory-erasing procedure?"],
+  ["The Shape of Water","💧🐟🧹💚",2017,"Which romance pairs a lab cleaner with an amphibious captive?"]
+ ]
+}
+export const words={
+ Easy:[
+   'popcorn pizza rainbow camera bicycle umbrella sun moon star apple banana heart tree car fish house cake cloud balloon kite book cat flower hat'.split(' '),
+   'dog cow pig sheep duck frog mouse rabbit snake snail'.split(' '),
+   'bee ant bird owl bat bear lion tiger shark whale'.split(' '),
+   'horse elephant turtle spider monkey crab butterfly chicken panda worm'.split(' '),
+   'pear grape lemon cherry mango watermelon carrot potato tomato corn'.split(' '),
+   'bread cheese egg donut cookie candy burger sandwich noodles chocolate'.split(' '),
+   'cup spoon fork knife plate bowl bottle mug pan kettle'.split(' '),
+   'chair table bed lamp clock door window mirror pillow sofa'.split(' '),
+   'bus train boat truck wheel road bridge tent mountain river'.split(' '),
+   'shoe sock shirt dress crown ring watch bag belt glasses'.split(' '),
+   'pencil pen ruler key bell flag leaf fire snowflake ball'.split(' ')
+ ].flat(),
+ Medium:[
+   'rocket castle snowman guitar volcano pirate penguin robot sunflower lighthouse airplane skateboard dolphin suitcase telescope flamingo helicopter cactus pineapple waterfall mermaid dinosaur headphones windmill'.split(' '),
+   'accordion violin trumpet piano microphone drum saxophone flute harmonica banjo'.split(' '),
+   'astronaut firefighter doctor chef farmer detective ninja ballerina clown wizard'.split(' '),
+   'octopus jellyfish seahorse crocodile giraffe zebra squirrel hedgehog kangaroo peacock'.split(' '),
+   'rhinoceros chameleon scorpion dragonfly parrot walrus gorilla koala camel raccoon'.split(' '),
+   'submarine parachute scooter ambulance tractor bulldozer motorcycle sailboat spaceship skateboarder'.split(' '),
+   'compass binoculars microscope printer keyboard laptop projector joystick stopwatch calculator'.split(' '),
+   'igloo pyramid skyscraper cathedral stadium fountain greenhouse playground aquarium library'.split(' '),
+   'tornado iceberg geyser canyon glacier cave swamp desert thunderstorm forest'.split(' '),
+   'croissant pretzel pancake samosa dumpling sushi cupcake taco spaghetti jalebi'.split(' '),
+   'hammock backpack lantern trampoline ladder scissors magnet toothbrush stapler wheelbarrow'.split(' ')
+ ].flat(),
+ Hard:[
+   'roller coaster|movie premiere|ticket booth|red carpet|time machine|treasure map|solar eclipse|hot air balloon|haunted house|magic trick|space station|traffic jam|underwater castle|rain dance|film director|mountain climber|midnight snack|snowball fight|broken mirror|flying carpet|wishing well|pirate ship|desert island|campfire story'.split('|'),
+   'movie theater|camera crew|popcorn machine|film festival|stunt double|movie poster|silent movie|award ceremony|drive in cinema|movie marathon'.split('|'),
+   'bubble bath|pillow fight|birthday party|surprise gift|alarm clock|sleepwalking|brushing teeth|washing dishes|spilled milk|burnt toast'.split('|'),
+   'fishing boat|surfing lesson|sand castle|beach volleyball|shark attack|scuba diving|coral reef|message in a bottle|shipwreck|treasure chest'.split('|'),
+   'shooting star|alien invasion|moon landing|black hole|meteor shower|rocket launch|space suit|satellite dish|solar system|floating astronaut'.split('|'),
+   'horse race|penalty kick|cricket match|basketball hoop|finish line|tug of war|ice skating|table tennis|boxing ring|archery target'.split('|'),
+   'dragon breathing fire|magic wand|fairy tale|glass slipper|sleeping dragon|ghost town|witch on a broom|genie lamp|invisible man|enchanted forest'.split('|'),
+   'train station|airport security|traffic light|school bus|road trip|flat tire|car wash|zebra crossing|parking ticket|suspension bridge'.split('|'),
+   'forest fire|lightning strike|double rainbow|frozen lake|cherry blossom|sand storm|erupting volcano|northern lights|water cycle|ocean waves'.split('|'),
+   'wedding cake|food truck|ice cream cone|chocolate fountain|fortune cookie|lemonade stand|cotton candy|pizza delivery|banana split|cooking contest'.split('|'),
+   'ferris wheel|circus tent|musical chairs|puppet show|birthday candles|rock concert|bungee jumping|dance floor|paper airplane|kite festival'.split('|')
+ ].flat()
+}
+
+
