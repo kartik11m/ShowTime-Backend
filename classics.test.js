@@ -38,6 +38,21 @@ test('double box keeps turn and awards both boxes',()=>{
  assert.ok(g.boxes.every(Boolean))
  assert.equal(g.scores[g.result],150)
 })
+test('larger boards remain playable until all boxes are claimed',()=>{
+ for(const n of [5,7]){
+   const g=play(null,{action:'start',mode:'boxes',players:['a','b'],gridSize:n},'a',keys,true)
+   assert.equal(g.deadline,null)
+   assert.equal(g.board.length,2*n*(n+1))
+   assert.equal(g.boxes.length,n*n)
+   for(let i=0;i<g.board.length;i++){
+     const result=move(g,i)
+     assert.notEqual(typeof result,'string')
+   }
+   assert.ok(g.boxes.every(Boolean))
+   assert.equal(g.done,true)
+ }
+ assert.equal(typeof play(null,{action:'start',mode:'boxes',players:['a','b'],gridSize:99},'a',keys,true),'string')
+})
 test('four in a row respects gravity and boundaries',()=>{
  const g=start('four')
  for(const col of [0,1,0,1,0,1,0]) move(g,col)
