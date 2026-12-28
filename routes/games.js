@@ -59,7 +59,7 @@ function puzzle(mode,level,game){
 export function publicGame(game,key){
  if(!game) return null
  const {answer,fact,attempts,points,history,hands,...visible}=game
- const done=game.done || Date.now()>=game.deadline
+ const done=game.done || (!game.players && Date.now()>=game.deadline)
  return {...visible,done,hands:done?hands:undefined,choice:hands?.[key],answer:done||key===game.artist?answer:undefined,fact:done?fact:undefined,
   tries:attempts[key]||0,earned:points[key]||0,points:done?points:undefined}
 }
@@ -68,7 +68,7 @@ export function play(game,body,key,keys,host){
  const {action,mode,value}=body
  const now=Date.now()
  if((body.id??null)!==(game?.id??null)) return 'Round changed. Try again.'
- const live=game && !game.done && now<game.deadline
+ const live=game && !game.done && (game.players || now<game.deadline)
  if(action==='start' || action==='reset'){
    if(!host || live) return 'Only the host can start between rounds.'
    if(action==='reset') return null
@@ -78,14 +78,14 @@ export function play(game,body,key,keys,host){
    const level=body.level??game?.level??'Easy'
    if(!['Easy','Medium','Hard'].includes(level)) return 'Invalid difficulty.'
    const classic=classics.includes(mode)
-   const prompt=classic?setupClassic(mode,body.players,keys):puzzle(mode,level,game)
+   const prompt=classic?setupClassic(mode,body.players,keys,body.gridSize??3):puzzle(mode,level,game)
    if(typeof prompt==='string') return prompt
    if(!prompt) return 'Unknown game.'
    const draw=mode==='draw'
    if(draw && keys.length<2) return 'Invite a friend to draw together.'
    const turn=game?.turn||0
    return {history:game?.history,...prompt,id:randomUUID(),mode,level,target,number:fresh?1:game.number+1,scores:fresh?{}:game.scores,
-    deadline:prompt.deadline??now+(draw?75000:30000),turn:turn+Number(draw),artist:draw?keys[turn%keys.length]:null,
+    deadline:classic?null:now+(draw?75000:30000),turn:turn+Number(draw),artist:draw?keys[turn%keys.length]:null,
     strokes:[],points:{},attempts:{}}
  }
  if(!live) return 'Round over.'
