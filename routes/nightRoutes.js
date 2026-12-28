@@ -25,9 +25,10 @@ async function readLive(room,user,after,res){
   try{
     const night=await read()
     if(!night || after!==night.__v+'.'+night.chatVersion) return night
-    if(night.game && !night.game.done && night.game.deadline<=Date.now() && !res.locals.revealed) return night
+    if(night.game && !night.game.players && !night.game.done && night.game.deadline<=Date.now() && !res.locals.revealed) return night
     const remaining=night.game?.deadline-Date.now()
-    timer=setTimeout(wake,!night.game?.done && remaining>0 ? Math.min(remaining+10,8000) : 8000)
+    timer=setTimeout(wake,night.game&&!night.game.done&&(night.game.players||remaining>0)
+      ?Math.min(500,remaining>0?remaining+10:500):8000)
     await ready
     // Recheck membership after a wait, including when a member was removed.
     return res.destroyed ? null : read()
@@ -122,7 +123,7 @@ router.get('/:room/live',protect(async(req,res,user)=>{
   if(res.destroyed) return
   if(!night) return reject(res,'Room unavailable.',404)
   const game=publicGame(night.game,night.members.find(m=>m.user===user)?.key)
-  res.json({revision:night.__v,cursor:night.__v+'.'+night.chatVersion+(game?.done?'-done':''),messages:night.chat,
+  res.json({revision:night.__v,sequence:night.chatVersion,cursor:night.__v+'.'+night.chatVersion+(game?.done?'-done':''),messages:night.chat,
     serverTime:Date.now(),party:night.party,game})
 }))
 
@@ -137,10 +138,10 @@ router.post('/:room/game',protect(async(req,res,user)=>{
     const next=play(night.game,req.body||{},key,night.members.map(m=>m.key),user===night.host)
     if(typeof next==='string') return reject(res,next)
     const update=next?{$set:{game:{...next,rev:randomUUID()}}}:{$unset:{game:1}}
-    const result=await Night.updateOne({...filter,__v:night.__v,'game.rev':rev},{...update,$inc:{chatVersion:1}})
-    if(result.modifiedCount){
+    const result=await Night.findOneAndUpdate({...filter,__v:night.__v,'game.rev':rev},{...update,$inc:{chatVersion:1}},{new:true}).select('chatVersion')
+    if(result){
       changed(night)
-      return res.json({success:true})
+      return res.json({success:true,game:publicGame(next,key),sequence:result.chatVersion,serverTime:Date.now()})
     }
   }
   reject(res,'Busy round. Try again.')
