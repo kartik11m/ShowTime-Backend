@@ -1,6 +1,7 @@
 import Booking from '../models/Booking.js'
 import User from '../models/User.js'
 import sendEmail from '../configs/nodemailer.js'
+import {emailTemplate,escapeHtml} from '../configs/emailTemplate.js'
 
 // A short lease keeps webhook delivery and the scheduled worker from sending together.
 export async function deliverRefundNotice(id,send=sendEmail){
@@ -14,9 +15,10 @@ export async function deliverRefundNotice(id,send=sendEmail){
         const customer=await User.findById(row.user)
         if(!customer?.email) throw Error('Missing email')
         const total=(row.refundedCents/100).toFixed(2)
-        await send({to:customer.email,subject:'ShowTime • Your refund was processed',
-            body:'<h2>Your refund was processed</h2><p>Total refunded to your original payment method for booking '+
-                row._id+': <strong>$'+total+' USD</strong>.</p><p>Your bank may take additional time to post the credit.</p>'})
+        await send({to:customer.email,subject:'ShowTime • Your refund is on its way',
+            body:emailTemplate({eyebrow:'REFUND UPDATE',title:'Your refund is on its way.',greeting:customer.name,
+                content:'<p><strong>$'+total+' USD</strong> has been returned to your original payment method.</p><p>Booking '+escapeHtml(row._id)+'. Your bank may take a little longer to show the credit.</p>',
+                action:{url:(process.env.APP_URL||'https://show-time-blond.vercel.app')+'/my-bookings',label:'View my bookings'}})})
         await Booking.updateOne({_id:id,refundNoticeDue:lease},{$max:{refundNotifiedCents:row.refundedCents},$unset:{refundNoticeDue:1}})
     }catch{
         console.warn('Refund email awaiting retry',id)
