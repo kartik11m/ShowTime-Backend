@@ -6,6 +6,7 @@ import User from '../models/User.js'
 import SnackOrder from '../models/SnackOrder.js'
 import sendEmail from '../configs/nodemailer.js'
 import {processCancellation} from './cancellation.js'
+import {emailTemplate,escapeHtml} from '../configs/emailTemplate.js'
 
 export function impact(bookings){
   const paid=bookings.filter(b=>b.isPaid)
@@ -33,13 +34,15 @@ export async function sendShowNotice(id,send=sendEmail){
   if(row.showCancelled || (!row.cancelledAt && row.isPaid)){
     const user=await User.findById(row.user)
     if(!user?.email) throw Error('Missing email')
-    const title=(row.show.movie?.title || 'Your movie').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-    const time=new Date(row.show.showDateTime).toUTCString()
+    const title=row.show.movie?.title || 'Your movie'
+    const time=new Date(row.show.showDateTime).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'})+' IST'
     const subject=row.showCancelled?'Screening cancelled':'Your screening time changed'
-    const message=row.showCancelled?
-      'We cancelled the screening on '+time+'. Your ticket is no longer valid. We will refund the full checkout to your original payment method, less any previous refunds. No cancellation fee applies.':
-      'Your screening moved from '+new Date(row.previousTime).toUTCString()+' to <b>'+time+'</b>. Your seats and tickets remain valid.'
-    await send({to:user.email,subject:'ShowTime • '+subject,body:'<h2>'+title+'</h2><p>'+message+'</p><p>Booking '+row.id+'</p>'})
+    const content=row.showCancelled?
+      '<p>The screening scheduled for '+escapeHtml(time)+' has been cancelled. Your ticket is no longer valid.</p><p>We’ll return the eligible amount to your original payment method. No cancellation fee applies.</p>':
+      '<p>Your screening for <strong>'+escapeHtml(title)+'</strong> has a new time.</p><p>'+escapeHtml(new Date(row.previousTime).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}))+' → <strong>'+escapeHtml(time)+'</strong></p><p>Your seats and tickets remain valid.</p>'
+    await send({to:user.email,subject:'ShowTime • '+subject,body:emailTemplate({eyebrow:row.showCancelled?'SCREENING UPDATE':'TIME CHANGE',title:row.showCancelled?'A change to your movie night.':'Your showtime has changed.',greeting:user.name,
+      content:content+'<p>Booking reference: '+escapeHtml(row.id)+'</p>',
+      action:{url:(process.env.APP_URL||'https://show-time-blond.vercel.app')+'/my-bookings',label:'View my booking'}})})
   }
   await Booking.updateOne({_id:id,showNoticeDue:lease},{$unset:{showNoticeDue:1}})
 }
