@@ -8,6 +8,7 @@ import Booking from "../models/Booking.js";
 import Show from "../models/Show.js";
 import Stripe from 'stripe';
 import sendEmail from "../configs/nodemailer.js";
+import {emailTemplate,escapeHtml} from '../configs/emailTemplate.js'
 
 // Create a client to send and receive events
 export const inngest = new Inngest({ id: "movie-ticket-booking" });
@@ -125,20 +126,10 @@ const sendShowReminders = inngest.createFunction(
 			return await Promise.allSettled(
 				reminderTasks.map(task => sendEmail({
 					to: task.userEmail,
-					subject: `Reminder: Your movie "${task.movieTitle}" starts soon!`,
-					body: `
-					<div>
-					<h2> Hello ${task.userName},</h2>
-					<p>This is a quick reminder that your movie:"${task.movieTitle}"
-					is scheduled for <strong>
-					${new Date(task.showTime).toLocaleDateString('en-US', {timezone: 'Asia/Kolkata'})}
-					</strong> at <strong>${new Date(task.showTime).toLocaleTimeString('en-US', {timezone: 'Asia/Kolkata'})}</strong>.
-					</p>
-					<p>It starts in approximately <strong>8 hours</strong> - make sure you are ready!</p>
-					<br/>
-					<p>Enjoy the show! <br/> QuickShow Team</p>
-					</div>
-					`
+					subject: `ShowTime • ${task.movieTitle} starts in about 8 hours`,
+					body: emailTemplate({eyebrow:'YOUR SHOW IS COMING UP',title:'Save your seat for the previews.',greeting:task.userName,
+						content:'<p><strong>'+escapeHtml(task.movieTitle)+'</strong> is coming up in about eight hours.</p><p>'+escapeHtml(new Date(task.showTime).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'full'}))+' · '+escapeHtml(new Date(task.showTime).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',timeStyle:'short'}))+' IST</p>',
+						action:{url:(process.env.APP_URL||'https://show-time-blond.vercel.app')+'/my-bookings',label:'View my tickets'}})
 				}))
 			)
 		})
@@ -156,7 +147,7 @@ const sendShowReminders = inngest.createFunction(
 
 const sendNewShowNotifications = inngest.createFunction(
 	{id: "send-new-show-notifications"},
-	{event: "app/show.addded"},
+	{event: "app/show.added"},
 	async({event}) =>{
 		const {movieTitle} = event.data;
 
@@ -166,16 +157,10 @@ const sendNewShowNotifications = inngest.createFunction(
 			const userEmail = user.email;
 			const userName = user.name;
 
-			const subject = `New Show Added: ${movieTitle}`;
-			const body = `
-			<div>
-			<h2>Hi ${userName}</h2>
-			<p> We have just added a new show to our library: "${movieTitle}"</p>
-			<p>Visit our website</p>
-			<br/>
-			<p>Thanks, <br/> QuickShow Team</p>
-			</div>
-			`
+			const subject = `ShowTime • New show added: ${movieTitle}`;
+			const body = emailTemplate({eyebrow:'NEW ON THE BIG SCREEN',title:'A new movie just joined the lineup.',greeting:userName,
+				content:'<p><strong>'+escapeHtml(movieTitle)+'</strong> is now showing. Pick your seats and make a night of it.</p>',
+				action:{url:(process.env.APP_URL||'https://show-time-blond.vercel.app')+'/movies',label:'Explore movies'}})
 
 			await sendEmail({
 				to: userEmail,
@@ -204,11 +189,10 @@ const sendBookingConfirmationEmail = inngest.createFunction(
         const date = new Date(booking.show.showDateTime).toUTCString();
         await sendEmail({
             to: booking.user.email,
-            subject: 'ShowTime booking confirmed · ' + booking.show.movie.title,
-            body: `<h2>Your booking is confirmed</h2><h3>${title}</h3>
-                <p>${date}</p><p>Seats: ${booking.bookedSeats.join(', ')}</p>
-                <p>Booking reference: ${booking._id}</p>
-                <p>Open My Bookings in ShowTime to show your QR ticket at the entrance.</p>`
+            subject: 'ShowTime • Your tickets for ' + booking.show.movie.title + ' are ready',
+            body: emailTemplate({eyebrow:'YOUR TICKETS ARE READY',title:'It’s a movie night.',greeting:booking.user.name,
+                content:'<p>Your booking for <strong>'+title+'</strong> is confirmed.</p><p>'+escapeHtml(date)+'</p><p>Seats: <strong>'+escapeHtml(booking.bookedSeats.join(', '))+'</strong></p><p>Booking reference: '+escapeHtml(booking._id)+'</p><p>Your QR ticket is waiting in My Tickets.</p>',
+                action:{url:(process.env.APP_URL||'https://show-time-blond.vercel.app')+'/my-bookings',label:'Open my tickets'}})
         });
     }
 )
